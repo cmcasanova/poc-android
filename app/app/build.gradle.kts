@@ -23,7 +23,13 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += ""
-                arguments += listOf("-DANDROID_STL=c++_shared")
+                // c++_static avoids shipping a prebuilt libc++_shared.so we
+                // don't control the segment alignment of; -z max-page-size=16384
+                // satisfies newer Android devices' 16KB page size requirement.
+                arguments += listOf(
+                    "-DANDROID_STL=c++_static",
+                    "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384"
+                )
             }
         }
     }
