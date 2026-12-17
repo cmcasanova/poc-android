@@ -5,6 +5,7 @@
 #include <jni.h>
 #include <android/log.h>
 #include <string>
+#include <unistd.h>
 
 extern "C" {
 #include "lua.h"
@@ -79,17 +80,43 @@ Java_com_pathofcrafting_android_LuaEngine_nativeInit(JNIEnv *env, jobject, jstri
         "arg = {}\n"
     );
 
-    // chdir equivalent: set package.path relative to the vendored src tree.
     std::string setupLua =
         "package.path = '" + std::string(basePath) + "/src/?.lua;"
         + std::string(basePath) + "/runtime/lua/?.lua;"
         + std::string(basePath) + "/runtime/lua/?/init.lua;;'\n";
     luaL_dostring(g_L, setupLua.c_str());
 
+    // PoB2's launcher files use relative dofile() paths (e.g.
+    // dofile("_SimpleGraphic.def.lua")) that assume the process's working
+    // directory is src/ itself. True on desktop where PoB is launched from
+    // its own install folder; not true for an Android app process. chdir
+    // there instead of trying to catch every relative dofile call.
+    std::string srcDir = std::string(basePath) + std::string("/src");
+    if (chdir(srcDir.c_str()) != 0) {
+        LOGE("chdir to %s failed", srcDir.c_str());
+        env->ReleaseStringUTFChars(jBasePath, basePath);
+        return JNI_FALSE;
+    }
+
     env->ReleaseStringUTFChars(jBasePath, basePath);
 
+    // Load the entry point through our own stripped-load function directly
+    // (not luaL_dofile) — luaL_dofile calls the raw C API, which bypasses
+    // the Lua-level loadfile/dofile override above entirely, so the very
+    // first file (this one) would hit the same "#@" shebang parse error
+    // we're working around for every file loaded after it.
     std::string entry = std::string(basePath) + "/src/HeadlessWrapper.lua";
-    if (luaL_dofile(g_L, entry.c_str()) != 0) {
+    lua_pushcfunction(g_L, l_stripped_loadfile);
+    lua_pushstring(g_L, entry.c_str());
+    // l_stripped_loadfile returns either (chunk) or (nil, errmsg).
+    lua_call(g_L, 1, 2);
+    if (lua_isnil(g_L, -2)) {
+        const char *err = lua_tostring(g_L, -1);
+        LOGE("Engine entry load failed: %s", err ? err : "unknown error");
+        return JNI_FALSE;
+    }
+    lua_pop(g_L, 1); // drop the trailing nil from the 2-result call
+    if (lua_pcall(g_L, 0, 0, 0) != 0) {
         const char *err = lua_tostring(g_L, -1);
         LOGE("Engine init failed: %s", err ? err : "unknown error");
         return JNI_FALSE;
