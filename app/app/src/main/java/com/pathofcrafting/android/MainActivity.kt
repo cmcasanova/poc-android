@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(16.dp))
                         Text(status)
                         Spacer(Modifier.height(16.dp))
+                        var initialized by remember { mutableStateOf(false) }
                         Button(onClick = {
                             scope.launch {
                                 status = "Copying engine assets..."
@@ -40,11 +41,33 @@ class MainActivity : ComponentActivity() {
                                 val ok = withContext(Dispatchers.Default) {
                                     engine.nativeInit(basePath)
                                 }
+                                initialized = ok
                                 status = if (ok) "Engine initialized OK at $basePath"
                                          else "Engine init FAILED (check logcat tag PocEngine)"
                             }
                         }) {
                             Text("Initialize Engine")
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Button(enabled = initialized, onClick = {
+                            scope.launch {
+                                status = "Creating build and checking calc module..."
+                                val result = withContext(Dispatchers.Default) {
+                                    engine.nativeEval(
+                                        "newBuild(); " +
+                                        "local t = {} " +
+                                        "table.insert(t, 'mode=' .. tostring(__mainObject__.mode)) " +
+                                        "table.insert(t, 'calcsTab=' .. tostring(build.calcsTab ~= nil)) " +
+                                        "table.insert(t, 'skillsTab=' .. tostring(build.skillsTab ~= nil)) " +
+                                        "table.insert(t, 'treeTab=' .. tostring(build.treeTab ~= nil)) " +
+                                        "table.insert(t, 'output=' .. tostring(build.calcsTab and build.calcsTab.calcsOutput ~= nil)) " +
+                                        "return table.concat(t, ', ')"
+                                    )
+                                }
+                                status = "Build/calc test: $result"
+                            }
+                        }) {
+                            Text("Test Build/Calc Module")
                         }
                     }
                 }
