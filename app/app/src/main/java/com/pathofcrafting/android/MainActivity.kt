@@ -1,0 +1,85 @@
+package com.pathofcrafting.android
+
+import android.content.res.AssetManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+    private val engine = LuaEngine()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme {
+                var status by remember { mutableStateOf("Not started") }
+                val scope = rememberCoroutineScope()
+
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("POC Android — engine bring-up", style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.height(16.dp))
+                        Text(status)
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = {
+                            scope.launch {
+                                status = "Copying engine assets..."
+                                val basePath = withContext(Dispatchers.IO) {
+                                    copyAssetsIfNeeded()
+                                }
+                                status = "Initializing Lua engine..."
+                                val ok = withContext(Dispatchers.Default) {
+                                    engine.nativeInit(basePath)
+                                }
+                                status = if (ok) "Engine initialized OK at $basePath"
+                                         else "Engine init FAILED (check logcat tag PocEngine)"
+                            }
+                        }) {
+                            Text("Initialize Engine")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Copies the vendored pob2-engine (src/ + runtime/) from APK assets into
+     *  app-private filesDir on first run, since Lua's io/dofile need real
+     *  file paths, not asset streams. */
+    private fun copyAssetsIfNeeded(): String {
+        val dest = File(filesDir, "pob2-engine")
+        val marker = File(dest, ".copied")
+        if (!marker.exists()) {
+            dest.deleteRecursively()
+            dest.mkdirs()
+            copyAssetDir(assets, "pob2", dest)
+            marker.writeText("ok")
+        }
+        return dest.absolutePath
+    }
+
+    private fun copyAssetDir(am: AssetManager, assetPath: String, outDir: File) {
+        val entries = am.list(assetPath) ?: emptyArray()
+        if (entries.isEmpty()) {
+            // leaf file
+            outDir.parentFile?.mkdirs()
+            am.open(assetPath).use { input ->
+                outDir.outputStream().use { output -> input.copyTo(output) }
+            }
+            return
+        }
+        outDir.mkdirs()
+        for (entry in entries) {
+            copyAssetDir(am, "$assetPath/$entry", File(outDir, entry))
+        }
+    }
+}

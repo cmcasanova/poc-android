@@ -1,0 +1,15 @@
+# Build outputs
+build/
+.cxx/
+.gradle/
+local.properties
+*.apk
+*.ilk
+*.so
+
+# Vendored PoB2 Lua engine source copied into assets — regenerate via
+# scripts/vendor_pob2_assets.sh rather than committing 400+MB of tree/item data.
+app/src/main/assets/pob2/
+
+# Prebuilt LuaJIT static libs — regenerate via scripts/build_luajit_android.sh
+app/src/main/cpp/luajit/*/lib/
