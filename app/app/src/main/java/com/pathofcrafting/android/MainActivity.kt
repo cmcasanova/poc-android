@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -36,7 +37,31 @@ class MainActivity : ComponentActivity() {
                 var importCode by remember { mutableStateOf("") }
                 var buildSummary by remember { mutableStateOf<String?>(null) }
                 var generatedCode by remember { mutableStateOf<String?>(null) }
+                var savedBuilds by remember { mutableStateOf<List<SavedBuild>>(emptyList()) }
+                var newBuildName by remember { mutableStateOf("") }
                 val scope = rememberCoroutineScope()
+
+                // Shared by "Import Build" and "Load" on a saved build, so
+                // both paths get identical sanitization, persistence-as-last,
+                // and error handling.
+                suspend fun runImport(rawCode: String) {
+                    buildSummary = null
+                    status = "Importing build..."
+                    val code = rawCode.trim().replace("\n", "").replace("\r", "")
+                    val result = withContext(Dispatchers.Default) {
+                        engine.nativeEval(buildImportEvalCode(code))
+                    }
+                    if (result.startsWith("true|")) {
+                        buildSummary = result.removePrefix("true|")
+                        status = "Engine ready"
+                        getSharedPreferences("poc", MODE_PRIVATE).edit()
+                            .putString("last_build_code", code)
+                            .apply()
+                    } else {
+                        buildSummary = null
+                        status = "Import failed: ${result.removePrefix("false|")}"
+                    }
+                }
 
                 // Engine bring-up happens automatically on launch; no need for
                 // the user to tap anything before importing a build.
@@ -53,19 +78,13 @@ class MainActivity : ComponentActivity() {
                     // Remember the last build across app restarts — reload it
                     // automatically instead of making the user re-paste a code
                     // every time they open the app.
+                    savedBuilds = SavedBuildsStore.load(this@MainActivity)
                     val savedCode = getSharedPreferences("poc", MODE_PRIVATE).getString("last_build_code", null)
                     if (savedCode.isNullOrBlank()) {
                         status = "Engine ready"
                     } else {
-                        status = "Reloading last build..."
                         importCode = savedCode
-                        val result = withContext(Dispatchers.Default) {
-                            engine.nativeEval(buildImportEvalCode(savedCode))
-                        }
-                        if (result.startsWith("true|")) {
-                            buildSummary = result.removePrefix("true|")
-                        }
-                        status = "Engine ready"
+                        runImport(savedCode)
                     }
                 }
 
@@ -116,28 +135,7 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(8.dp))
                         Button(
                             enabled = initialized && importCode.isNotBlank(),
-                            onClick = {
-                                scope.launch {
-                                    buildSummary = null
-                                    status = "Importing build..."
-                                    val code = importCode.trim()
-                                        .replace("\n", "")
-                                        .replace("\r", "")
-                                    val result = withContext(Dispatchers.Default) {
-                                        engine.nativeEval(buildImportEvalCode(code))
-                                    }
-                                    if (result.startsWith("true|")) {
-                                        buildSummary = result.removePrefix("true|")
-                                        status = "Engine ready"
-                                        getSharedPreferences("poc", MODE_PRIVATE).edit()
-                                            .putString("last_build_code", code)
-                                            .apply()
-                                    } else {
-                                        buildSummary = null
-                                        status = "Import failed: ${result.removePrefix("false|")}"
-                                    }
-                                }
-                            },
+                            onClick = { scope.launch { runImport(importCode) } },
                         ) {
                             Text("Import Build")
                         }
@@ -242,6 +240,77 @@ class MainActivity : ComponentActivity() {
                                         .border(BorderStroke(1.dp, PocColors.Divider), MaterialTheme.shapes.small)
                                         .padding(8.dp),
                                 )
+                            }
+                        }
+
+                        Spacer(Modifier.height(24.dp))
+                        HorizontalDivider(color = PocColors.Divider, thickness = 1.dp)
+                        Spacer(Modifier.height(16.dp))
+                        SectionHeader("My Builds")
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = newBuildName,
+                                onValueChange = { newBuildName = it },
+                                label = { Text("Name") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = PocColors.GoldBright,
+                                    unfocusedBorderColor = PocColors.Bronze,
+                                    focusedLabelColor = PocColors.GoldBright,
+                                    unfocusedLabelColor = PocColors.TextMuted,
+                                    focusedTextColor = PocColors.TextPrimary,
+                                    unfocusedTextColor = PocColors.TextPrimary,
+                                    cursorColor = PocColors.Gold,
+                                ),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                enabled = buildSummary != null && newBuildName.isNotBlank(),
+                                onClick = {
+                                    SavedBuildsStore.add(this@MainActivity, newBuildName.trim(), importCode.trim().replace("\n", "").replace("\r", ""))
+                                    savedBuilds = SavedBuildsStore.load(this@MainActivity)
+                                    newBuildName = ""
+                                },
+                            ) {
+                                Text("Save")
+                            }
+                        }
+                        if (savedBuilds.isEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "No saved builds yet. Import one above, then save it with a name.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = PocColors.TextMuted),
+                            )
+                        } else {
+                            savedBuilds.forEach { saved ->
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(BorderStroke(1.dp, PocColors.Divider), MaterialTheme.shapes.small)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        saved.name,
+                                        style = MaterialTheme.typography.bodyMedium.copy(color = PocColors.TextPrimary),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = {
+                                        importCode = saved.code
+                                        scope.launch { runImport(saved.code) }
+                                    }) {
+                                        Text("Load", color = PocColors.Gold)
+                                    }
+                                    TextButton(onClick = {
+                                        SavedBuildsStore.remove(this@MainActivity, saved.name)
+                                        savedBuilds = SavedBuildsStore.load(this@MainActivity)
+                                    }) {
+                                        Text("Delete", color = PocColors.Danger)
+                                    }
+                                }
                             }
                         }
 
