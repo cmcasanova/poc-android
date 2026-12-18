@@ -159,14 +159,41 @@ class MainActivity : ComponentActivity() {
                                         ),
                                     )
                                     Spacer(Modifier.height(6.dp))
-                                    summary.split("||").forEachIndexed { i, line ->
-                                        Text(
-                                            line,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                color = if (i == 0) PocColors.Gold else PocColors.TextPrimary,
-                                                fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal,
-                                            ),
-                                        )
+                                    var headerLineIndex = 0
+                                    summary.split("||").forEach { line ->
+                                        when (line) {
+                                            "GEAR_SECTION" -> {
+                                                Spacer(Modifier.height(10.dp))
+                                                Text(
+                                                    "GEAR",
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        color = PocColors.Bronze,
+                                                        letterSpacing = 1.sp,
+                                                    ),
+                                                )
+                                            }
+                                            "SKILLS_SECTION" -> {
+                                                Spacer(Modifier.height(10.dp))
+                                                Text(
+                                                    "SKILLS",
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        color = PocColors.Bronze,
+                                                        letterSpacing = 1.sp,
+                                                    ),
+                                                )
+                                            }
+                                            else -> {
+                                                val i = headerLineIndex
+                                                headerLineIndex++
+                                                Text(
+                                                    line,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                        color = if (i == 0) PocColors.Gold else PocColors.TextPrimary,
+                                                        fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal,
+                                                    ),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -283,7 +310,9 @@ class MainActivity : ComponentActivity() {
             local okSkill, nameOrErr = pcall(function()
                 return build.calcsTab.mainEnv.player.mainSkill.activeEffect.grantedEffect.name
             end)
-            if okSkill and nameOrErr then mainSkillName = nameOrErr end
+            if okSkill and nameOrErr then
+                mainSkillName = tostring(nameOrErr):gsub('%^x%x%x%x%x%x%x', ''):gsub('%^%d', '')
+            end
             local function r2(x) return x and (math.floor(x * 100 + 0.5) / 100) or 0 end
             local t = {}
             table.insert(t, className .. ascendName .. ', Level ' .. tostring(build.characterLevel))
@@ -292,6 +321,49 @@ class MainActivity : ComponentActivity() {
             table.insert(t, 'Resist F/C/L/Ch: ' .. tostring(o.FireResist or 0) .. '/' .. tostring(o.ColdResist or 0) .. '/' .. tostring(o.LightningResist or 0) .. '/' .. tostring(o.ChaosResist or 0))
             table.insert(t, 'Main Skill: ' .. mainSkillName)
             table.insert(t, 'Total DPS: ' .. tostring(r2(o.TotalDPS)) .. '   Combined DPS: ' .. tostring(r2(o.CombinedDPS)))
+
+            -- PoB rich-text color codes (^7, ^8, ^xRRGGBB, etc.) show up raw
+            -- in item/base names outside the real UI's text renderer; strip
+            -- them for plain display here.
+            local function stripColorCodes(s)
+                return (s:gsub('%^x%x%x%x%x%x%x', ''):gsub('%^%d', ''))
+            end
+            local okGear, gearLines = pcall(function()
+                local lines = {}
+                for _, slot in ipairs(build.itemsTab.orderedSlots) do
+                    local slotData = build.itemsTab.activeItemSet[slot.slotName]
+                    local item = slotData and slotData.selItemId ~= 0 and build.itemsTab.items[slotData.selItemId]
+                    if item and item.name and item.name ~= '' then
+                        table.insert(lines, slot.slotName .. ': ' .. stripColorCodes(item.name))
+                    end
+                end
+                return lines
+            end)
+            if okGear and #gearLines > 0 then
+                table.insert(t, 'GEAR_SECTION')
+                for _, line in ipairs(gearLines) do table.insert(t, line) end
+            end
+
+            local okSkills, skillLines = pcall(function()
+                local lines = {}
+                for _, group in ipairs(build.skillsTab.socketGroupList) do
+                    local gemNames = {}
+                    for _, gem in ipairs(group.gemList) do
+                        if gem.enabled ~= false then
+                            table.insert(gemNames, stripColorCodes(gem.nameSpec or '?') .. ' ' .. tostring(gem.level or '') .. '/' .. tostring(gem.quality or 0))
+                        end
+                    end
+                    if #gemNames > 0 then
+                        table.insert(lines, table.concat(gemNames, ', '))
+                    end
+                end
+                return lines
+            end)
+            if okSkills and #skillLines > 0 then
+                table.insert(t, 'SKILLS_SECTION')
+                for _, line in ipairs(skillLines) do table.insert(t, line) end
+            end
+
             return table.concat(t, '||')
         """.trimIndent()
     }
