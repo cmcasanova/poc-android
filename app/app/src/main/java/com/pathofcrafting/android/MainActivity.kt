@@ -388,7 +388,9 @@ class MainActivity : ComponentActivity() {
             table.insert(t, 'Life: ' .. tostring(o.Life) .. '   Mana: ' .. tostring(o.Mana) .. '   ES: ' .. tostring(o.EnergyShield or 0))
             table.insert(t, 'Armour: ' .. tostring(o.Armour or 0) .. '   Evasion: ' .. tostring(o.Evasion or 0) .. '   EHP: ' .. tostring(r2(o.TotalEHP)))
             table.insert(t, 'Resist F/C/L/Ch: ' .. tostring(o.FireResist or 0) .. '/' .. tostring(o.ColdResist or 0) .. '/' .. tostring(o.LightningResist or 0) .. '/' .. tostring(o.ChaosResist or 0))
+            table.insert(t, 'Block: ' .. tostring(o.BlockChance or 0) .. '%   Suppress: ' .. tostring(o.SpellSuppressionChance or 0) .. '%')
             table.insert(t, 'Main Skill: ' .. mainSkillName)
+            table.insert(t, 'Hit Chance: ' .. tostring(o.HitChance or 100) .. '%   Crit: ' .. tostring(o.CritChance or 0) .. '% x' .. tostring(r2(o.CritMultiplier or 1)) .. '   Speed: ' .. tostring(r2(o.Speed or 0)) .. '/s')
             table.insert(t, 'Total DPS: ' .. tostring(r2(o.TotalDPS)) .. '   Combined DPS: ' .. tostring(r2(o.CombinedDPS)))
 
             -- PoB rich-text color codes (^7, ^8, ^xRRGGBB, etc.) show up raw
