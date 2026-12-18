@@ -5,9 +5,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,118 +25,187 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                var status by remember { mutableStateOf("Not started") }
+                var status by remember { mutableStateOf("Starting engine...") }
+                var initialized by remember { mutableStateOf(false) }
+                var devToolsOpen by remember { mutableStateOf(false) }
+                var importCode by remember { mutableStateOf("") }
+                var buildSummary by remember { mutableStateOf<String?>(null) }
+                var generatedCode by remember { mutableStateOf<String?>(null) }
                 val scope = rememberCoroutineScope()
 
+                // Engine bring-up happens automatically on launch; no need for
+                // the user to tap anything before importing a build.
+                LaunchedEffect(Unit) {
+                    status = "Copying engine assets..."
+                    val basePath = withContext(Dispatchers.IO) { copyAssetsIfNeeded() }
+                    status = "Initializing engine..."
+                    val ok = withContext(Dispatchers.Default) { engine.nativeInit(basePath) }
+                    initialized = ok
+                    status = if (ok) "Engine ready" else "Engine init FAILED (check logcat tag PocEngine)"
+                }
+
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("POC Android — engine bring-up", style = MaterialTheme.typography.titleLarge)
-                        Spacer(Modifier.height(16.dp))
-                        Text(status)
-                        Spacer(Modifier.height(16.dp))
-                        var initialized by remember { mutableStateOf(false) }
-                        Button(onClick = {
-                            scope.launch {
-                                status = "Copying engine assets..."
-                                val basePath = withContext(Dispatchers.IO) {
-                                    copyAssetsIfNeeded()
-                                }
-                                status = "Initializing Lua engine..."
-                                val ok = withContext(Dispatchers.Default) {
-                                    engine.nativeInit(basePath)
-                                }
-                                initialized = ok
-                                status = if (ok) "Engine initialized OK at $basePath"
-                                         else "Engine init FAILED (check logcat tag PocEngine)"
-                            }
-                        }) {
-                            Text("Initialize Engine")
-                        }
+                    Column(
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text("Path of Crafting", style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.height(4.dp))
+                        Text(status, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(20.dp))
+
+                        Text("Import a build", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Paste a code from pobb.in or Path of Building's \"Generate\" button.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                         Spacer(Modifier.height(8.dp))
-                        Button(enabled = initialized, onClick = {
-                            scope.launch {
-                                status = "Creating build and checking calc module..."
-                                val result = withContext(Dispatchers.Default) {
-                                    engine.nativeEval(
-                                        "newBuild(); " +
-                                        "local t = {} " +
-                                        "table.insert(t, 'mode=' .. tostring(__mainObject__.mode)) " +
-                                        "table.insert(t, 'calcsTab=' .. tostring(build.calcsTab ~= nil)) " +
-                                        "table.insert(t, 'skillsTab=' .. tostring(build.skillsTab ~= nil)) " +
-                                        "table.insert(t, 'treeTab=' .. tostring(build.treeTab ~= nil)) " +
-                                        "table.insert(t, 'output=' .. tostring(build.calcsTab and build.calcsTab.calcsOutput ~= nil)) " +
-                                        "return table.concat(t, ', ')"
-                                    )
-                                }
-                                status = "Build/calc test: $result"
-                            }
-                        }) {
-                            Text("Test Build/Calc Module")
-                        }
+                        OutlinedTextField(
+                            value = importCode,
+                            onValueChange = { importCode = it },
+                            label = { Text("Import code") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 3,
+                            maxLines = 6,
+                        )
                         Spacer(Modifier.height(8.dp))
-                        Button(enabled = initialized, onClick = {
-                            scope.launch {
-                                status = "Pasting a skill gem and reading real calc output..."
-                                val result = withContext(Dispatchers.Default) {
-                                    engine.nativeEval(
-                                        "newBuild(); " +
-                                        "build.skillsTab:PasteSocketGroup('Fireball 20/0  1'); " +
-                                        "runCallback('OnFrame'); " +
-                                        "local o = build.calcsTab.mainOutput " +
-                                        "local t = {} " +
-                                        "table.insert(t, 'Life=' .. tostring(o.Life)) " +
-                                        "table.insert(t, 'Mana=' .. tostring(o.Mana)) " +
-                                        "table.insert(t, 'Str=' .. tostring(o.Str)) " +
-                                        "table.insert(t, 'Dex=' .. tostring(o.Dex)) " +
-                                        "table.insert(t, 'Int=' .. tostring(o.Int)) " +
-                                        "table.insert(t, 'TotalDPS=' .. tostring(o.TotalDPS)) " +
-                                        "table.insert(t, 'CombinedDPS=' .. tostring(o.CombinedDPS)) " +
-                                        "table.insert(t, 'AverageDamage=' .. tostring(o.AverageDamage)) " +
-                                        "return table.concat(t, ', ')"
-                                    )
+                        Button(
+                            enabled = initialized && importCode.isNotBlank(),
+                            onClick = {
+                                scope.launch {
+                                    buildSummary = null
+                                    status = "Importing build..."
+                                    val code = importCode.trim()
+                                        .replace("\n", "")
+                                        .replace("\r", "")
+                                    val result = withContext(Dispatchers.Default) {
+                                        engine.nativeEval(buildImportEvalCode(code))
+                                    }
+                                    if (result.startsWith("true|")) {
+                                        buildSummary = result.removePrefix("true|")
+                                        status = "Engine ready"
+                                    } else {
+                                        buildSummary = null
+                                        status = "Import failed: ${result.removePrefix("false|")}"
+                                    }
                                 }
-                                status = "Skill+calc test: $result"
-                            }
-                        }) {
-                            Text("Test Skill Gem + Calc Output")
+                            },
+                        ) {
+                            Text("Import Build")
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Button(enabled = initialized, onClick = {
-                            scope.launch {
-                                status = "Testing export/import round-trip (pobb.in code format)..."
-                                val result = withContext(Dispatchers.Default) {
-                                    engine.nativeEval(
-                                        "newBuild(); " +
-                                        "build.skillsTab:PasteSocketGroup('Fireball 20/0  1'); " +
-                                        "runCallback('OnFrame'); " +
-                                        "local o1 = build.calcsTab.mainOutput " +
-                                        "local dps1 = o1.TotalDPS " +
-                                        "local life1 = o1.Life " +
-                                        "local code = common.base64.encode(Deflate(build:SaveDB('code'))):gsub('+','-'):gsub('/','_') " +
-                                        "local xmlText = Inflate(common.base64.decode(code:gsub('-','+'):gsub('_','/'))) " +
-                                        "loadBuildFromXML(xmlText, 'reimported') " +
-                                        "runCallback('OnFrame') " +
-                                        "local o2 = build.calcsTab.mainOutput " +
-                                        "local dps2 = o2.TotalDPS " +
-                                        "local life2 = o2.Life " +
-                                        "local t = {} " +
-                                        "table.insert(t, 'codeLen=' .. #code) " +
-                                        "table.insert(t, 'xmlLen=' .. #xmlText) " +
-                                        "table.insert(t, 'life ' .. life1 .. '->' .. life2) " +
-                                        "table.insert(t, 'dps ' .. dps1 .. '->' .. dps2) " +
-                                        "table.insert(t, 'match=' .. tostring(life1 == life2 and dps1 == dps2)) " +
-                                        "return table.concat(t, ', ')"
-                                    )
+
+                        buildSummary?.let { summary ->
+                            Spacer(Modifier.height(16.dp))
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("Build Summary", style = MaterialTheme.typography.titleSmall)
+                                    Spacer(Modifier.height(6.dp))
+                                    summary.split("||").forEach { line ->
+                                        Text(line, style = MaterialTheme.typography.bodyMedium)
+                                    }
                                 }
-                                status = "Import/export test: $result"
                             }
-                        }) {
-                            Text("Test Export/Import Round-trip")
+                        }
+
+                        Spacer(Modifier.height(24.dp))
+                        Text("Export / share", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Generates a pobb.in-compatible code for the build currently loaded above.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            enabled = initialized && buildSummary != null,
+                            onClick = {
+                                scope.launch {
+                                    status = "Generating code..."
+                                    val result = withContext(Dispatchers.Default) {
+                                        engine.nativeEval(
+                                            "return common.base64.encode(Deflate(build:SaveDB('code'))):gsub('+','-'):gsub('/','_')"
+                                        )
+                                    }
+                                    if (result.startsWith("true|")) {
+                                        generatedCode = result.removePrefix("true|")
+                                    }
+                                    status = "Engine ready"
+                                }
+                            },
+                        ) {
+                            Text("Generate Code")
+                        }
+                        generatedCode?.let { code ->
+                            Spacer(Modifier.height(8.dp))
+                            SelectionContainer {
+                                Text(
+                                    code,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(8.dp),
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(24.dp))
+                        TextButton(onClick = { devToolsOpen = !devToolsOpen }) {
+                            Text(if (devToolsOpen) "Hide dev tools" else "Show dev tools")
+                        }
+                        if (devToolsOpen) {
+                            DevTools(engine, initialized, ::buildImportEvalCode, ::readRealTestBuildCode) { status = it }
                         }
                     }
                 }
             }
         }
+    }
+
+    private fun readRealTestBuildCode(): String =
+        assets.open("testdata/real_pob_build_code.txt").bufferedReader().use { it.readText() }
+
+    /** Lua eval string: decode an import code (or accept raw XML directly),
+     *  load the build, and return a "||"-delimited human summary. */
+    private fun buildImportEvalCode(code: String): String {
+        // Must happen before escaping: a raw/unescaped newline inside a
+        // single-quoted Lua string literal is a syntax error ("unfinished
+        // string"), which silently corrupts the whole eval (see jni_bridge.cpp
+        // luaL_loadstring fix — this is defense in depth, not a substitute).
+        val sanitized = code.trim().replace("\r\n", "").replace("\n", "").replace("\r", "")
+        val escaped = sanitized.replace("\\", "\\\\").replace("'", "\\'")
+        return """
+            local raw = '$escaped'
+            local xmlText
+            if raw:match('^%s*<') then
+                xmlText = raw
+            else
+                local ok, decoded = pcall(function()
+                    return Inflate(common.base64.decode(raw:gsub('-','+'):gsub('_','/')))
+                end)
+                if not ok or not decoded or #decoded == 0 then
+                    error('Could not decode import code (bad code, or not base64+deflate PoB2 format)')
+                end
+                xmlText = decoded
+            end
+            loadBuildFromXML(xmlText, 'imported')
+            runCallback('OnFrame')
+            local o = build.calcsTab.mainOutput
+            local spec = build.spec
+            local className = (spec and spec.curClassName) or 'Unknown'
+            local ascendName = (spec and spec.curAscendClassName and spec.curAscendClassName ~= 'None') and (' (' .. spec.curAscendClassName .. ')') or ''
+            local mainSkillName = 'None'
+            local okSkill, nameOrErr = pcall(function()
+                return build.calcsTab.mainEnv.player.mainSkill.activeEffect.grantedEffect.name
+            end)
+            if okSkill and nameOrErr then mainSkillName = nameOrErr end
+            local t = {}
+            table.insert(t, className .. ascendName .. ', Level ' .. tostring(build.characterLevel))
+            table.insert(t, 'Life: ' .. tostring(o.Life) .. '   Mana: ' .. tostring(o.Mana) .. '   ES: ' .. tostring(o.EnergyShield or 0))
+            table.insert(t, 'Main Skill: ' .. mainSkillName)
+            table.insert(t, 'Total DPS: ' .. tostring(o.TotalDPS) .. '   Combined DPS: ' .. tostring(o.CombinedDPS))
+            return table.concat(t, '||')
+        """.trimIndent()
     }
 
     /** Copies the vendored pob2-engine (src/ + runtime/) from APK assets into
@@ -164,5 +237,119 @@ class MainActivity : ComponentActivity() {
         for (entry in entries) {
             copyAssetDir(am, "$assetPath/$entry", File(outDir, entry))
         }
+    }
+}
+
+/** Collapsible panel of the raw engine-proof test buttons used during
+ *  bring-up. Kept around for regression-testing the native bridge directly. */
+@Composable
+private fun DevTools(
+    engine: LuaEngine,
+    initialized: Boolean,
+    buildImportEvalCode: (String) -> String,
+    readRealTestBuildCode: () -> String,
+    onStatus: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    Column(modifier = Modifier.padding(top = 8.dp)) {
+        Button(enabled = initialized, onClick = {
+            scope.launch {
+                onStatus("Creating build and checking calc module...")
+                val result = withContext(Dispatchers.Default) {
+                    engine.nativeEval(
+                        "newBuild(); " +
+                        "local t = {} " +
+                        "table.insert(t, 'calcsTab=' .. tostring(build.calcsTab ~= nil)) " +
+                        "table.insert(t, 'skillsTab=' .. tostring(build.skillsTab ~= nil)) " +
+                        "table.insert(t, 'treeTab=' .. tostring(build.treeTab ~= nil)) " +
+                        "return table.concat(t, ', ')"
+                    )
+                }
+                onStatus("Build/calc test: $result")
+            }
+        }) { Text("Test Build/Calc Module") }
+        Spacer(Modifier.height(8.dp))
+        Button(enabled = initialized, onClick = {
+            scope.launch {
+                onStatus("Pasting a skill gem and reading real calc output...")
+                val result = withContext(Dispatchers.Default) {
+                    engine.nativeEval(
+                        "newBuild(); " +
+                        "build.skillsTab:PasteSocketGroup('Fireball 20/0  1'); " +
+                        "runCallback('OnFrame'); " +
+                        "local o = build.calcsTab.mainOutput " +
+                        "local t = {} " +
+                        "table.insert(t, 'Life=' .. tostring(o.Life)) " +
+                        "table.insert(t, 'TotalDPS=' .. tostring(o.TotalDPS)) " +
+                        "return table.concat(t, ', ')"
+                    )
+                }
+                onStatus("Skill+calc test: $result")
+            }
+        }) { Text("Test Skill Gem + Calc Output") }
+        Spacer(Modifier.height(8.dp))
+        Button(enabled = initialized, onClick = {
+            scope.launch {
+                onStatus("Testing export/import round-trip...")
+                val result = withContext(Dispatchers.Default) {
+                    engine.nativeEval(
+                        "newBuild(); " +
+                        "build.skillsTab:PasteSocketGroup('Fireball 20/0  1'); " +
+                        "runCallback('OnFrame'); " +
+                        "local o1 = build.calcsTab.mainOutput " +
+                        "local dps1, life1 = o1.TotalDPS, o1.Life " +
+                        "local code = common.base64.encode(Deflate(build:SaveDB('code'))):gsub('+','-'):gsub('/','_') " +
+                        "local xmlText = Inflate(common.base64.decode(code:gsub('-','+'):gsub('_','/'))) " +
+                        "loadBuildFromXML(xmlText, 'reimported') " +
+                        "runCallback('OnFrame') " +
+                        "local o2 = build.calcsTab.mainOutput " +
+                        "local t = {} " +
+                        "table.insert(t, 'codeLen=' .. #code) " +
+                        "table.insert(t, 'match=' .. tostring(life1 == o2.Life and dps1 == o2.TotalDPS)) " +
+                        "return table.concat(t, ', ')"
+                    )
+                }
+                onStatus("Import/export test: $result")
+            }
+        }) { Text("Test Export/Import Round-trip") }
+        Spacer(Modifier.height(8.dp))
+        Button(enabled = initialized, onClick = {
+            scope.launch {
+                onStatus("Importing a real pobb.in build (full gear/tree/jewels)...")
+                val code = withContext(Dispatchers.IO) { readRealTestBuildCode() }
+                val result = withContext(Dispatchers.Default) {
+                    engine.nativeEval(buildImportEvalCode(code))
+                }
+                onStatus("Real build import: $result")
+            }
+        }) { Text("Test Real pobb.in Build Import") }
+        Spacer(Modifier.height(8.dp))
+        Button(enabled = initialized, onClick = {
+            scope.launch {
+                onStatus("Diagnosing real build import step-by-step...")
+                val code = withContext(Dispatchers.IO) { readRealTestBuildCode() }
+                val escaped = code.replace("\\", "\\\\").replace("'", "\\'")
+                val diag = """
+                    local raw = '$escaped'
+                    local xmlText = Inflate(common.base64.decode(raw:gsub('-','+'):gsub('_','/')))
+                    local steps = {}
+                    local ok1, err1 = pcall(function() loadBuildFromXML(xmlText, 'diag') end)
+                    table.insert(steps, 'loadBuildFromXML=' .. tostring(ok1) .. (ok1 and '' or (' err=' .. tostring(err1))))
+                    if not ok1 then return table.concat(steps, ' | ') end
+                    local ok2, err2 = pcall(function() runCallback('OnFrame') end)
+                    table.insert(steps, 'OnFrame=' .. tostring(ok2) .. (ok2 and '' or (' err=' .. tostring(err2))))
+                    if not ok2 then return table.concat(steps, ' | ') end
+                    local ok3, err3 = pcall(function() return build.calcsTab.mainOutput.Life end)
+                    table.insert(steps, 'readLife=' .. tostring(ok3) .. (ok3 and (' val=' .. tostring(err3)) or (' err=' .. tostring(err3))))
+                    local ok4, err4 = pcall(function() return build.spec.curClassName end)
+                    table.insert(steps, 'readClass=' .. tostring(ok4) .. (ok4 and (' val=' .. tostring(err4)) or (' err=' .. tostring(err4))))
+                    local ok5, err5 = pcall(function() return build.calcsTab.mainEnv.player.mainSkill.activeEffect.grantedEffect.name end)
+                    table.insert(steps, 'readMainSkill=' .. tostring(ok5) .. (ok5 and (' val=' .. tostring(err5)) or (' err=' .. tostring(err5))))
+                    return table.concat(steps, ' | ')
+                """.trimIndent()
+                val result = withContext(Dispatchers.Default) { engine.nativeEval(diag) }
+                onStatus("Diagnosis: $result")
+            }
+        }) { Text("Diagnose Real Build Import") }
     }
 }

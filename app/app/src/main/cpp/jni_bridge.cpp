@@ -219,7 +219,20 @@ Java_com_pathofcrafting_android_LuaEngine_nativeEval(JNIEnv *env, jobject, jstri
 
     std::string wrapped = "local __ok, __res = pcall(function() " + std::string(code) + " end); "
                           "return tostring(__ok) .. '|' .. tostring(__res)";
-    luaL_loadstring(g_L, wrapped.c_str());
+    // Bug (fixed): this result was previously unchecked. If the generated
+    // chunk fails to *compile* (e.g. a stray unescaped newline inside a
+    // single-quoted Lua string literal breaks the string, a real bug hit
+    // while testing large pasted import codes), luaL_loadstring pushes an
+    // error *string* instead of a function and still returns non-zero. The
+    // unconditional lua_pcall below would then try to call that string,
+    // producing a misleading generic "attempt to call a string value"
+    // instead of the actual compile error. Check it explicitly.
+    if (luaL_loadstring(g_L, wrapped.c_str()) != 0) {
+        const char *err = lua_tostring(g_L, -1);
+        std::string result = std::string("false|compile error: ") + (err ? err : "unknown");
+        lua_pop(g_L, 1);
+        return env->NewStringUTF(result.c_str());
+    }
     std::string result;
     if (lua_pcall(g_L, 0, 1, 0) != 0) {
         result = std::string("error: ") + lua_tostring(g_L, -1);
