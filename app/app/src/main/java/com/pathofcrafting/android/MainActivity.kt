@@ -39,7 +39,11 @@ class MainActivity : ComponentActivity() {
                 var generatedCode by remember { mutableStateOf<String?>(null) }
                 var savedBuilds by remember { mutableStateOf<List<SavedBuild>>(emptyList()) }
                 var newBuildName by remember { mutableStateOf("") }
+                var currentLevel by remember { mutableStateOf<Int?>(null) }
                 val scope = rememberCoroutineScope()
+
+                fun extractLevel(summary: String): Int? =
+                    Regex("Level (\\d+)").find(summary)?.groupValues?.get(1)?.toIntOrNull()
 
                 // Shared by "Import Build" and "Load" on a saved build, so
                 // both paths get identical sanitization, persistence-as-last,
@@ -52,7 +56,9 @@ class MainActivity : ComponentActivity() {
                         engine.nativeEval(buildImportEvalCode(code))
                     }
                     if (result.startsWith("true|")) {
-                        buildSummary = result.removePrefix("true|")
+                        val summary = result.removePrefix("true|")
+                        buildSummary = summary
+                        currentLevel = extractLevel(summary)
                         status = "Engine ready"
                         getSharedPreferences("poc", MODE_PRIVATE).edit()
                             .putString("last_build_code", code)
@@ -61,6 +67,22 @@ class MainActivity : ComponentActivity() {
                         buildSummary = null
                         status = "Import failed: ${result.removePrefix("false|")}"
                     }
+                }
+
+                suspend fun changeLevel(delta: Int) {
+                    val lvl = currentLevel ?: return
+                    val newLevel = (lvl + delta).coerceIn(1, 100)
+                    if (newLevel == lvl) return
+                    status = "Recalculating at level $newLevel..."
+                    val result = withContext(Dispatchers.Default) {
+                        engine.nativeEval(setLevelEvalCode(newLevel))
+                    }
+                    if (result.startsWith("true|")) {
+                        val summary = result.removePrefix("true|")
+                        buildSummary = summary
+                        currentLevel = extractLevel(summary)
+                    }
+                    status = "Engine ready"
                 }
 
                 // Engine bring-up happens automatically on launch; no need for
@@ -149,13 +171,37 @@ class MainActivity : ComponentActivity() {
                                 colors = CardDefaults.cardColors(containerColor = PocColors.Surface),
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        "BUILD SUMMARY",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            color = PocColors.GoldBright,
-                                            letterSpacing = 1.sp,
-                                        ),
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            "BUILD SUMMARY",
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                color = PocColors.GoldBright,
+                                                letterSpacing = 1.sp,
+                                            ),
+                                        )
+                                        currentLevel?.let { lvl ->
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                TextButton(
+                                                    onClick = { scope.launch { changeLevel(-1) } },
+                                                    enabled = lvl > 1,
+                                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                                ) { Text("−", color = PocColors.Gold) }
+                                                Text(
+                                                    "Lv $lvl",
+                                                    style = MaterialTheme.typography.bodySmall.copy(color = PocColors.TextMuted),
+                                                )
+                                                TextButton(
+                                                    onClick = { scope.launch { changeLevel(1) } },
+                                                    enabled = lvl < 100,
+                                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                                ) { Text("+", color = PocColors.Gold) }
+                                            }
+                                        }
+                                    }
                                     Spacer(Modifier.height(6.dp))
                                     var headerLineIndex = 0
                                     summary.split("||").forEach { line ->
@@ -371,6 +417,30 @@ class MainActivity : ComponentActivity() {
             end
             loadBuildFromXML(xmlText, 'imported')
             runCallback('OnFrame')
+        """.trimIndent() + "\n" + summaryBodyLua
+    }
+
+    /** Lua eval string: change the currently-loaded build's character level
+     *  and recompute, without re-importing anything. */
+    private fun setLevelEvalCode(newLevel: Int): String {
+        // Mirrors the real characterLevel EditControl callback in Build.lua:
+        // just setting the field and calling OnFrame does nothing by itself
+        // -- BuildModList() plus modFlag/buildFlag are what actually tell the
+        // engine a recalculation is needed.
+        return """
+            build.characterLevel = $newLevel
+            build.characterLevelAutoMode = false
+            build.configTab:BuildModList()
+            build.modFlag = true
+            build.buildFlag = true
+            runCallback('OnFrame')
+        """.trimIndent() + "\n" + summaryBodyLua
+    }
+
+    /** Shared by buildImportEvalCode and setLevelEvalCode: rebuilds the
+     *  "||"-delimited summary string from whatever build is currently loaded
+     *  in the Lua state. Kept as one source of truth for the fields shown. */
+    private val summaryBodyLua: String = """
             local o = build.calcsTab.mainOutput
             local spec = build.spec
             local className = (spec and spec.curClassName) or 'Unknown'
@@ -436,8 +506,7 @@ class MainActivity : ComponentActivity() {
             end
 
             return table.concat(t, '||')
-        """.trimIndent()
-    }
+    """.trimIndent()
 
     /** Copies the vendored pob2-engine (src/ + runtime/) from APK assets into
      *  app-private filesDir on first run, since Lua's io/dofile need real
