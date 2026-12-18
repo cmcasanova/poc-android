@@ -41,7 +41,27 @@ class MainActivity : ComponentActivity() {
                     status = "Initializing engine..."
                     val ok = withContext(Dispatchers.Default) { engine.nativeInit(basePath) }
                     initialized = ok
-                    status = if (ok) "Engine ready" else "Engine init FAILED (check logcat tag PocEngine)"
+                    if (!ok) {
+                        status = "Engine init FAILED (check logcat tag PocEngine)"
+                        return@LaunchedEffect
+                    }
+                    // Remember the last build across app restarts — reload it
+                    // automatically instead of making the user re-paste a code
+                    // every time they open the app.
+                    val savedCode = getSharedPreferences("poc", MODE_PRIVATE).getString("last_build_code", null)
+                    if (savedCode.isNullOrBlank()) {
+                        status = "Engine ready"
+                    } else {
+                        status = "Reloading last build..."
+                        importCode = savedCode
+                        val result = withContext(Dispatchers.Default) {
+                            engine.nativeEval(buildImportEvalCode(savedCode))
+                        }
+                        if (result.startsWith("true|")) {
+                            buildSummary = result.removePrefix("true|")
+                        }
+                        status = "Engine ready"
+                    }
                 }
 
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -86,6 +106,9 @@ class MainActivity : ComponentActivity() {
                                     if (result.startsWith("true|")) {
                                         buildSummary = result.removePrefix("true|")
                                         status = "Engine ready"
+                                        getSharedPreferences("poc", MODE_PRIVATE).edit()
+                                            .putString("last_build_code", code)
+                                            .apply()
                                     } else {
                                         buildSummary = null
                                         status = "Import failed: ${result.removePrefix("false|")}"
@@ -199,11 +222,14 @@ class MainActivity : ComponentActivity() {
                 return build.calcsTab.mainEnv.player.mainSkill.activeEffect.grantedEffect.name
             end)
             if okSkill and nameOrErr then mainSkillName = nameOrErr end
+            local function r2(x) return x and (math.floor(x * 100 + 0.5) / 100) or 0 end
             local t = {}
             table.insert(t, className .. ascendName .. ', Level ' .. tostring(build.characterLevel))
             table.insert(t, 'Life: ' .. tostring(o.Life) .. '   Mana: ' .. tostring(o.Mana) .. '   ES: ' .. tostring(o.EnergyShield or 0))
+            table.insert(t, 'Armour: ' .. tostring(o.Armour or 0) .. '   Evasion: ' .. tostring(o.Evasion or 0) .. '   EHP: ' .. tostring(r2(o.TotalEHP)))
+            table.insert(t, 'Resist F/C/L/Ch: ' .. tostring(o.FireResist or 0) .. '/' .. tostring(o.ColdResist or 0) .. '/' .. tostring(o.LightningResist or 0) .. '/' .. tostring(o.ChaosResist or 0))
             table.insert(t, 'Main Skill: ' .. mainSkillName)
-            table.insert(t, 'Total DPS: ' .. tostring(o.TotalDPS) .. '   Combined DPS: ' .. tostring(o.CombinedDPS))
+            table.insert(t, 'Total DPS: ' .. tostring(r2(o.TotalDPS)) .. '   Combined DPS: ' .. tostring(r2(o.CombinedDPS)))
             return table.concat(t, '||')
         """.trimIndent()
     }
@@ -313,6 +339,7 @@ private fun DevTools(
             }
         }) { Text("Test Export/Import Round-trip") }
         Spacer(Modifier.height(8.dp))
+        val ctx = androidx.compose.ui.platform.LocalContext.current
         Button(enabled = initialized, onClick = {
             scope.launch {
                 onStatus("Importing a real pobb.in build (full gear/tree/jewels)...")
@@ -321,35 +348,40 @@ private fun DevTools(
                     engine.nativeEval(buildImportEvalCode(code))
                 }
                 onStatus("Real build import: $result")
+                if (result.startsWith("true|")) {
+                    // Mirror exactly what the real Import Build button persists,
+                    // so this doubles as a persistence test (restart the app
+                    // after this and confirm it auto-reloads this build).
+                    ctx.getSharedPreferences("poc", android.content.Context.MODE_PRIVATE).edit()
+                        .putString("last_build_code", code.trim().replace("\r\n", "").replace("\n", "").replace("\r", ""))
+                        .apply()
+                }
             }
         }) { Text("Test Real pobb.in Build Import") }
         Spacer(Modifier.height(8.dp))
         Button(enabled = initialized, onClick = {
             scope.launch {
-                onStatus("Diagnosing real build import step-by-step...")
+                onStatus("Probing output fields on a real build...")
                 val code = withContext(Dispatchers.IO) { readRealTestBuildCode() }
-                val escaped = code.replace("\\", "\\\\").replace("'", "\\'")
-                val diag = """
-                    local raw = '$escaped'
-                    local xmlText = Inflate(common.base64.decode(raw:gsub('-','+'):gsub('_','/')))
-                    local steps = {}
-                    local ok1, err1 = pcall(function() loadBuildFromXML(xmlText, 'diag') end)
-                    table.insert(steps, 'loadBuildFromXML=' .. tostring(ok1) .. (ok1 and '' or (' err=' .. tostring(err1))))
-                    if not ok1 then return table.concat(steps, ' | ') end
-                    local ok2, err2 = pcall(function() runCallback('OnFrame') end)
-                    table.insert(steps, 'OnFrame=' .. tostring(ok2) .. (ok2 and '' or (' err=' .. tostring(err2))))
-                    if not ok2 then return table.concat(steps, ' | ') end
-                    local ok3, err3 = pcall(function() return build.calcsTab.mainOutput.Life end)
-                    table.insert(steps, 'readLife=' .. tostring(ok3) .. (ok3 and (' val=' .. tostring(err3)) or (' err=' .. tostring(err3))))
-                    local ok4, err4 = pcall(function() return build.spec.curClassName end)
-                    table.insert(steps, 'readClass=' .. tostring(ok4) .. (ok4 and (' val=' .. tostring(err4)) or (' err=' .. tostring(err4))))
-                    local ok5, err5 = pcall(function() return build.calcsTab.mainEnv.player.mainSkill.activeEffect.grantedEffect.name end)
-                    table.insert(steps, 'readMainSkill=' .. tostring(ok5) .. (ok5 and (' val=' .. tostring(err5)) or (' err=' .. tostring(err5))))
-                    return table.concat(steps, ' | ')
+                val importEval = buildImportEvalCode(code)
+                // Strip the trailing "return table.concat(...)" from the shared
+                // import eval and append a field probe instead, so this reuses
+                // the exact same (now-fixed) decode+import logic.
+                val probeBody = importEval.substringBeforeLast("local t = {}")
+                val probe = probeBody + """
+                    local o = build.calcsTab.mainOutput
+                    local keys = {}
+                    for k, v in pairs(o) do
+                        if type(v) ~= 'table' and (k:find('Resist') or k:find('EHP') or k:find('Evasion') or k:find('Armour')) then
+                            table.insert(keys, k .. '=' .. tostring(v))
+                        end
+                    end
+                    table.sort(keys)
+                    return table.concat(keys, ', ')
                 """.trimIndent()
-                val result = withContext(Dispatchers.Default) { engine.nativeEval(diag) }
-                onStatus("Diagnosis: $result")
+                val result = withContext(Dispatchers.Default) { engine.nativeEval(probe) }
+                onStatus("Output field probe: $result")
             }
-        }) { Text("Diagnose Real Build Import") }
+        }) { Text("Probe Defense Output Fields") }
     }
 }
