@@ -69,6 +69,33 @@ class MainActivity : ComponentActivity() {
                         }) {
                             Text("Test Build/Calc Module")
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Button(enabled = initialized, onClick = {
+                            scope.launch {
+                                status = "Pasting a skill gem and reading real calc output..."
+                                val result = withContext(Dispatchers.Default) {
+                                    engine.nativeEval(
+                                        "newBuild(); " +
+                                        "build.skillsTab:PasteSocketGroup('Fireball 20/0  1'); " +
+                                        "runCallback('OnFrame'); " +
+                                        "local o = build.calcsTab.mainOutput " +
+                                        "local t = {} " +
+                                        "table.insert(t, 'Life=' .. tostring(o.Life)) " +
+                                        "table.insert(t, 'Mana=' .. tostring(o.Mana)) " +
+                                        "table.insert(t, 'Str=' .. tostring(o.Str)) " +
+                                        "table.insert(t, 'Dex=' .. tostring(o.Dex)) " +
+                                        "table.insert(t, 'Int=' .. tostring(o.Int)) " +
+                                        "table.insert(t, 'TotalDPS=' .. tostring(o.TotalDPS)) " +
+                                        "table.insert(t, 'CombinedDPS=' .. tostring(o.CombinedDPS)) " +
+                                        "table.insert(t, 'AverageDamage=' .. tostring(o.AverageDamage)) " +
+                                        "return table.concat(t, ', ')"
+                                    )
+                                }
+                                status = "Skill+calc test: $result"
+                            }
+                        }) {
+                            Text("Test Skill Gem + Calc Output")
+                        }
                     }
                 }
             }
