@@ -16,9 +16,11 @@ target_include_directories(pocengine PRIVATE
 )
 
 find_library(log-lib log)
+find_library(z-lib z)
 
 target_link_libraries(pocengine
     ${LUAJIT_DIR}/lib/libluajit-5.1.a
     ${log-lib}
+    ${z-lib}
     android
 )

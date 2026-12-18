@@ -6,6 +6,7 @@
 #include <android/log.h>
 #include <string>
 #include <unistd.h>
+#include <zlib.h>
 
 extern "C" {
 #include "lua.h"
@@ -19,6 +20,83 @@ int luaopen_utf8(lua_State *L); // vendored lutf8lib.c (MIT, starwing/luautf8)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 static lua_State *g_L = nullptr;
+
+// PoB2's headless _SimpleGraphic.def.lua ships Deflate/Inflate as TODO stubs
+// that always return "" (desktop builds FFI-bind runtime/zlib1.dll instead).
+// Build-import/export codes (the pobb.in/pastebin share format) depend on
+// these, so we implement them for real here using Android's bundled zlib
+// and override the Lua globals after HeadlessWrapper.lua has loaded.
+static int l_deflate(lua_State *L) {
+    size_t len;
+    const char *data = luaL_checklstring(L, 1, &len);
+    bool isGzip = lua_toboolean(L, 2);
+
+    z_stream strm{};
+    int windowBits = 15 + (isGzip ? 16 : 0);
+    if (deflateInit2(&strm, Z_DEFAULT_COMPRESSION, Z_DEFLATED, windowBits, 8,
+                      Z_DEFAULT_STRATEGY) != Z_OK) {
+        lua_pushnil(L);
+        lua_pushstring(L, "deflateInit2 failed");
+        return 2;
+    }
+    uLong bound = deflateBound(&strm, (uLong) len);
+    std::string out(bound, '\0');
+    strm.next_in = (Bytef *) data;
+    strm.avail_in = (uInt) len;
+    strm.next_out = (Bytef *) &out[0];
+    strm.avail_out = (uInt) bound;
+    int ret = deflate(&strm, Z_FINISH);
+    size_t outLen = bound - strm.avail_out;
+    deflateEnd(&strm);
+    if (ret != Z_STREAM_END) {
+        lua_pushnil(L);
+        lua_pushstring(L, "deflate failed");
+        return 2;
+    }
+    lua_pushlstring(L, out.data(), outLen);
+    return 1;
+}
+
+static int l_inflate(lua_State *L) {
+    size_t len;
+    const char *data = luaL_checklstring(L, 1, &len);
+
+    z_stream strm{};
+    // windowBits 15+32 auto-detects either a zlib or gzip header.
+    if (inflateInit2(&strm, 15 + 32) != Z_OK) {
+        lua_pushnil(L);
+        lua_pushstring(L, "inflateInit2 failed");
+        return 2;
+    }
+    strm.next_in = (Bytef *) data;
+    strm.avail_in = (uInt) len;
+
+    std::string out;
+    out.resize(len * 4 + 256);
+    size_t total = 0;
+    int ret;
+    do {
+        if (total == out.size()) out.resize(out.size() * 2);
+        strm.next_out = (Bytef *) &out[total];
+        strm.avail_out = (uInt) (out.size() - total);
+        ret = inflate(&strm, Z_NO_FLUSH);
+        if (ret != Z_OK && ret != Z_STREAM_END && ret != Z_BUF_ERROR) {
+            inflateEnd(&strm);
+            lua_pushnil(L);
+            lua_pushstring(L, "inflate failed");
+            return 2;
+        }
+        total = out.size() - strm.avail_out;
+    } while (ret != Z_STREAM_END && strm.avail_in > 0);
+    inflateEnd(&strm);
+    if (ret != Z_STREAM_END) {
+        lua_pushnil(L);
+        lua_pushstring(L, "inflate incomplete");
+        return 2;
+    }
+    lua_pushlstring(L, out.data(), total);
+    return 1;
+}
 
 // Mirrors the Linux proof-of-concept bootstrap.lua: PoB's launcher files
 // start with a "#@" line that current LuaJIT misparses as a shebang
@@ -121,6 +199,14 @@ Java_com_pathofcrafting_android_LuaEngine_nativeInit(JNIEnv *env, jobject, jstri
         LOGE("Engine init failed: %s", err ? err : "unknown error");
         return JNI_FALSE;
     }
+
+    // Override the stub Deflate/Inflate (defined by _SimpleGraphic.def.lua,
+    // loaded as part of HeadlessWrapper.lua above) with the real zlib-backed
+    // versions now that the engine is up.
+    lua_pushcfunction(g_L, l_deflate);
+    lua_setglobal(g_L, "Deflate");
+    lua_pushcfunction(g_L, l_inflate);
+    lua_setglobal(g_L, "Inflate");
 
     LOGI("Engine initialized successfully.");
     return JNI_TRUE;

@@ -96,6 +96,39 @@ class MainActivity : ComponentActivity() {
                         }) {
                             Text("Test Skill Gem + Calc Output")
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Button(enabled = initialized, onClick = {
+                            scope.launch {
+                                status = "Testing export/import round-trip (pobb.in code format)..."
+                                val result = withContext(Dispatchers.Default) {
+                                    engine.nativeEval(
+                                        "newBuild(); " +
+                                        "build.skillsTab:PasteSocketGroup('Fireball 20/0  1'); " +
+                                        "runCallback('OnFrame'); " +
+                                        "local o1 = build.calcsTab.mainOutput " +
+                                        "local dps1 = o1.TotalDPS " +
+                                        "local life1 = o1.Life " +
+                                        "local code = common.base64.encode(Deflate(build:SaveDB('code'))):gsub('+','-'):gsub('/','_') " +
+                                        "local xmlText = Inflate(common.base64.decode(code:gsub('-','+'):gsub('_','/'))) " +
+                                        "loadBuildFromXML(xmlText, 'reimported') " +
+                                        "runCallback('OnFrame') " +
+                                        "local o2 = build.calcsTab.mainOutput " +
+                                        "local dps2 = o2.TotalDPS " +
+                                        "local life2 = o2.Life " +
+                                        "local t = {} " +
+                                        "table.insert(t, 'codeLen=' .. #code) " +
+                                        "table.insert(t, 'xmlLen=' .. #xmlText) " +
+                                        "table.insert(t, 'life ' .. life1 .. '->' .. life2) " +
+                                        "table.insert(t, 'dps ' .. dps1 .. '->' .. dps2) " +
+                                        "table.insert(t, 'match=' .. tostring(life1 == life2 and dps1 == dps2)) " +
+                                        "return table.concat(t, ', ')"
+                                    )
+                                }
+                                status = "Import/export test: $result"
+                            }
+                        }) {
+                            Text("Test Export/Import Round-trip")
+                        }
                     }
                 }
             }
