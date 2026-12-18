@@ -10,9 +10,14 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -24,7 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            PathOfCraftingTheme {
                 var status by remember { mutableStateOf("Starting engine...") }
                 var initialized by remember { mutableStateOf(false) }
                 var devToolsOpen by remember { mutableStateOf(false) }
@@ -64,22 +69,31 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Surface(modifier = Modifier.fillMaxSize()) {
+                Surface(modifier = Modifier.fillMaxSize(), color = PocColors.Background) {
                     Column(
                         modifier = Modifier
                             .padding(16.dp)
                             .verticalScroll(rememberScrollState())
                     ) {
-                        Text("Path of Crafting", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "PATH OF CRAFTING",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                color = PocColors.GoldBright,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.5.sp,
+                            ),
+                        )
                         Spacer(Modifier.height(4.dp))
-                        Text(status, style = MaterialTheme.typography.bodySmall)
+                        Text(status, style = MaterialTheme.typography.bodySmall.copy(color = PocColors.TextMuted))
                         Spacer(Modifier.height(20.dp))
+                        HorizontalDivider(color = PocColors.Divider, thickness = 1.dp)
+                        Spacer(Modifier.height(16.dp))
 
-                        Text("Import a build", style = MaterialTheme.typography.titleMedium)
+                        SectionHeader("Import a build")
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "Paste a code from pobb.in or Path of Building's \"Generate\" button.",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(color = PocColors.TextMuted),
                         )
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
@@ -89,6 +103,15 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth(),
                             minLines = 3,
                             maxLines = 6,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = PocColors.GoldBright,
+                                unfocusedBorderColor = PocColors.Bronze,
+                                focusedLabelColor = PocColors.GoldBright,
+                                unfocusedLabelColor = PocColors.TextMuted,
+                                focusedTextColor = PocColors.TextPrimary,
+                                unfocusedTextColor = PocColors.TextPrimary,
+                                cursorColor = PocColors.Gold,
+                            ),
                         )
                         Spacer(Modifier.height(8.dp))
                         Button(
@@ -121,23 +144,42 @@ class MainActivity : ComponentActivity() {
 
                         buildSummary?.let { summary ->
                             Spacer(Modifier.height(16.dp))
-                            Card(modifier = Modifier.fillMaxWidth()) {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(BorderStroke(1.dp, PocColors.Bronze), MaterialTheme.shapes.medium),
+                                colors = CardDefaults.cardColors(containerColor = PocColors.Surface),
+                            ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
-                                    Text("Build Summary", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "BUILD SUMMARY",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            color = PocColors.GoldBright,
+                                            letterSpacing = 1.sp,
+                                        ),
+                                    )
                                     Spacer(Modifier.height(6.dp))
-                                    summary.split("||").forEach { line ->
-                                        Text(line, style = MaterialTheme.typography.bodyMedium)
+                                    summary.split("||").forEachIndexed { i, line ->
+                                        Text(
+                                            line,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                color = if (i == 0) PocColors.Gold else PocColors.TextPrimary,
+                                                fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal,
+                                            ),
+                                        )
                                     }
                                 }
                             }
                         }
 
                         Spacer(Modifier.height(24.dp))
-                        Text("Export / share", style = MaterialTheme.typography.titleMedium)
+                        HorizontalDivider(color = PocColors.Divider, thickness = 1.dp)
+                        Spacer(Modifier.height(16.dp))
+                        SectionHeader("Export / share")
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "Generates a pobb.in-compatible code for the build currently loaded above.",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(color = PocColors.TextMuted),
                         )
                         Spacer(Modifier.height(8.dp))
                         Button(
@@ -164,17 +206,25 @@ class MainActivity : ComponentActivity() {
                             SelectionContainer {
                                 Text(
                                     code,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        color = PocColors.TextPrimary,
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .border(BorderStroke(1.dp, PocColors.Divider), MaterialTheme.shapes.small)
                                         .padding(8.dp),
                                 )
                             }
                         }
 
                         Spacer(Modifier.height(24.dp))
+                        HorizontalDivider(color = PocColors.Divider, thickness = 1.dp)
                         TextButton(onClick = { devToolsOpen = !devToolsOpen }) {
-                            Text(if (devToolsOpen) "Hide dev tools" else "Show dev tools")
+                            Text(
+                                if (devToolsOpen) "Hide dev tools" else "Show dev tools",
+                                color = PocColors.Bronze,
+                            )
                         }
                         if (devToolsOpen) {
                             DevTools(engine, initialized, ::buildImportEvalCode, ::readRealTestBuildCode) { status = it }
@@ -183,6 +233,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    @Composable
+    private fun SectionHeader(text: String) {
+        Text(
+            text.uppercase(),
+            style = MaterialTheme.typography.titleMedium.copy(
+                color = PocColors.Gold,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.5.sp,
+            ),
+        )
     }
 
     private fun readRealTestBuildCode(): String =
